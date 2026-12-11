@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
-from harness import duty_table, dual_slot, synth_parse, wave_parse
+from harness import duty_table, dual_slot, enable_report, synth_parse, wave_parse
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "data" / "runs"
@@ -24,6 +25,7 @@ _NOISE = (
     "MEM:",
     "$ne",
     "$not",
+    "$finish called",
     "$reduce",
     "$sub",
     "opt_merge",
@@ -123,18 +125,64 @@ def run_duty() -> dict:
 
 
 def edges_view() -> dict:
+    st = enable_report.status()
+    base_lines = [
+        "上升沿会记一记戳。",
+        "死区空隙里高低可以同时安静。",
+        "使能关断后的脚上电平与占空高拍账按同一口径对账。",
+    ]
+    if st.get("ran"):
+        policy = enable_report.policy_cn(st.get("active_policy"))
+        return {
+            "title": "高低边沿",
+            "summary": f"关断口径：{policy}；五落点关断后电平已与高拍账对齐"
+            if st.get("ok")
+            else "关断后电平与占空高拍账尚有对不上的落点",
+            "lines": base_lines + st.get("lines", []),
+            "table": {
+                "headers": ["关断落点", "关断前组合", "关断后组合", "关断后高拍", "对账"],
+                "rows": st.get("table_rows", []),
+            },
+            "ok": bool(st.get("ok")),
+        }
     return {
         "title": "高低边沿",
         "summary": "高脚与低脚对外可核，死区时可同低",
-        "lines": [
-            "上升沿会记一记戳。",
-            "死区空隙里高低可以同时安静。",
-        ],
+        "lines": base_lines + ["尚未跑使能关断巡检；到「终局并读」跑一轮即可见五落点对账。"],
         "table": {
             "headers": ["边沿", "观感"],
             "rows": [["升高", "高脚亮起"], ["降低", "高脚落下"], ["空隙", "高低都安静"]],
         },
         "ok": True,
+    }
+
+
+def run_enable() -> dict:
+    """使能关断五落点巡检（按持久化口径），返回页面可读摘要与对账表。"""
+    ok, log = _run("run_enable.sh")
+    st = enable_report.status()
+    if not st.get("ran"):
+        return {
+            "title": "使能关断",
+            "summary": "使能关断巡检未产出日志",
+            "lines": _clean_lines(log, ["使能关断巡检未过"]),
+            "ok": False,
+        }
+    policy = enable_report.policy_cn(st.get("active_policy"))
+    banner = "TB_PASS 使能关断五落点一致" if st.get("tb_pass") else "未见到 TB_PASS 条幅"
+    return {
+        "title": "使能关断",
+        "summary": (
+            f"五落点全部复现，关断后电平与占空高拍账一致；当前口径：{policy}"
+            if st.get("ok")
+            else f"使能关断对账未齐（脚本={'过' if ok else '未过'}，口径={policy}）"
+        ),
+        "lines": st.get("lines", []) + [banner, f"脚本入口 scripts/run_enable.sh（PWM_ENABLE_POLICY 可临时换口径）"],
+        "table": {
+            "headers": ["关断落点", "关断前组合", "关断后组合", "关断后高拍", "对账"],
+            "rows": st.get("table_rows", []),
+        },
+        "ok": bool(st.get("ok") and ok),
     }
 
 
@@ -237,22 +285,45 @@ def run_synth() -> dict:
 def run_suite() -> dict:
     ok_c, _log_c = _run("run_conj.sh")
     ok_h, _log_h = _run("run_hooks.sh")
-    ok = ok_c and ok_h
+    # run_hooks 末尾的 run_enable 已按持久化口径刷新 enable.log
+    en = enable_report.status()
+    ok_e = bool(en.get("ok"))
+    swap_path = RUNS / "enable_swap.json"
+    swap_ok = False
+    if swap_path.exists():
+        try:
+            swap_ok = bool(json.loads(swap_path.read_text(encoding="utf-8")).get("ok"))
+        except Exception:
+            swap_ok = False
+    ok = ok_c and ok_h and ok_e
+    policy_cn = enable_report.policy_cn(en.get("active_policy")) if en.get("ran") else "尚未巡检"
+    lines = [
+        "波形与综合合取已齐" if ok_c else "波形与综合合取未齐",
+        "中途、旁路与使能关断钩子已核" if ok_h else "中途/旁路/使能关断钩子未核",
+        f"终局并读灯紧跟同一关断口径：{policy_cn}",
+        "五落点关断后电平与占空高拍账一致" if ok_e else "使能关断电平与高拍账未合取",
+        ("双口径对调核验留档：SWAP_PASS" if swap_ok else "双口径对调可跑 scripts/run_enable_swap.sh 留档"),
+        wave_parse.sim_banner(),
+    ]
+    rows = [
+        ["波形与综合合取", "通过" if ok_c else "失败"],
+        ["中途与旁路钩子", "通过" if ok_h else "失败"],
+        ["使能关断五落点-高拍账合取", "通过" if ok_e else "失败"],
+        ["当前关断口径", en.get("active_policy") or "-"],
+        ["双口径对调留档", "SWAP_PASS" if swap_ok else "未跑/未过"],
+        ["波形条幅", wave_parse.sim_banner()],
+    ]
     return {
         "title": "终局并读",
-        "summary": "仿真与综合合取已过，钩子激励已核" if ok else "终局并读未齐",
-        "lines": [
-            "波形与综合合取已齐" if ok_c else "波形与综合合取未齐",
-            "中途与旁路钩子已核" if ok_h else "中途与旁路钩子未核",
-            wave_parse.sim_banner(),
-        ],
+        "summary": (
+            "仿真、综合、使能关断口径与双路旁听全部合取已过"
+            if ok
+            else "终局并读未齐（波形/综合/钩子/关断对账至少一路未过）"
+        ),
+        "lines": lines,
         "table": {
             "headers": ["项", "结果"],
-            "rows": [
-                ["波形与综合合取", "通过" if ok_c else "失败"],
-                ["中途与旁路钩子", "通过" if ok_h else "失败"],
-                ["波形条幅", wave_parse.sim_banner()],
-            ],
+            "rows": rows,
         },
         "ok": ok,
     }

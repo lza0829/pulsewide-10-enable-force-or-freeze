@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.pyo
+*.vvp
+frontend/node_modules/
+frontend/dist/
+.DS_Store

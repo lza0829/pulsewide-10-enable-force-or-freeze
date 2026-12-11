@@ -1,6 +1,9 @@
 `include "pwm_params.vh"
-// 合装顶层：周期 + 占空 + 死区 + 边沿 + 四只空钩
-module pwm_top (
+// 合装顶层：周期 + 占空 + 死区 + 边沿 + 使能关断钩 + 高拍账 + 四只旁钩
+module pwm_top #(
+    // 使能关断口径：0=强迫同低（关断即双侧安静同低）；1=冻结末态（保持最后一拍）
+    parameter [0:0] ENABLE_OFF_HOLD = 1'b0
+) (
     input  wire       clk,
     input  wire       rst_n,
     input  wire       enable,
@@ -19,7 +22,8 @@ module pwm_top (
     output wire       a_seen,
     output wire       b_seen,
     output wire [3:0] accepted_id,
-    output wire       batch_reject
+    output wire       batch_reject,
+    output wire [15:0] high_beat_count
 );
     wire [7:0] period_live;
     wire [7:0] duty_live;
@@ -28,6 +32,8 @@ module pwm_top (
     wire       raw_high;
     wire       out_high;
     wire       out_low;
+    wire       live_p;
+    wire       live_n;
 
     mid_reload u_mid (
         .clk(clk), .rst_n(rst_n), .load_pulse(load_pulse),
@@ -50,7 +56,20 @@ module pwm_top (
     );
 
     pwm_shaper u_shape (
-        .hi(out_high), .lo(out_low), .pwm_p(pwm_p), .pwm_n(pwm_n)
+        .hi(out_high), .lo(out_low), .pwm_p(live_p), .pwm_n(live_n)
+    );
+
+    // 使能关断钩接入对外输出改写：关断口径在此一处决定脚上电平
+    enable_off #(.POLICY_HOLD(ENABLE_OFF_HOLD)) u_enable_off (
+        .clk(clk), .rst_n(rst_n), .enable(enable),
+        .live_p(live_p), .live_n(live_n),
+        .pwm_p(pwm_p), .pwm_n(pwm_n)
+    );
+
+    // 占空高拍账：对最终对外高脚计数，关断口径与边沿页由此对齐
+    beat_account u_beat (
+        .clk(clk), .rst_n(rst_n), .sample_p(pwm_p),
+        .high_beat_count(high_beat_count)
     );
 
     edge_stamp u_edge (

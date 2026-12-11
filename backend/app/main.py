@@ -65,6 +65,11 @@ def api_edges():
     return ui_only(suite.edges_view())
 
 
+@app.post("/api/enable")
+def api_enable():
+    return ui_only(suite.run_enable())
+
+
 @app.post("/api/dead")
 def api_dead():
     return ui_only(suite.run_dead())

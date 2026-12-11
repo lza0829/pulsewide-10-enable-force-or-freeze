@@ -1,2 +1,5 @@
-node_modules
-dist
+# 前端 Docker 构建忽略本机依赖与产物
+
+node:20-bookworm 镜像内会先 `npm install`，再 `COPY . .`；本机用 Node v24
+安装过 `frontend/node_modules` 并构建过 `frontend/dist`，若被 COPY 覆盖进
+镜像可能污染镜像内依赖树。`.dockerignore` 排除二者，让镜像内全新安装构建。

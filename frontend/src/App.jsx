@@ -17,6 +17,7 @@ const NAV = [
   ["/period", "周期刻度"],
   ["/duty", "占空对照"],
   ["/edges", "高低边沿"],
+  ["/enable", "使能关断"],
   ["/dead", "死区空隙"],
   ["/mid", "中途改册"],
   ["/neighbor", "双路旁听"],
@@ -143,6 +144,7 @@ export default function App() {
             <Route path="/period" element={<Page title="周期刻度" path="/api/period" />} />
             <Route path="/duty" element={<Page title="占空对照" path="/api/duty" method="POST" runLabel="跑占空" />} />
             <Route path="/edges" element={<Page title="高低边沿" path="/api/edges" />} />
+            <Route path="/enable" element={<Page title="使能关断" path="/api/enable" method="POST" runLabel="跑关断五落点" />} />
             <Route path="/dead" element={<Page title="死区空隙" path="/api/dead" method="POST" runLabel="跑死区" />} />
             <Route path="/mid" element={<Page title="中途改册" path="/api/mid" method="POST" runLabel="跑改册" />} />
             <Route path="/neighbor" element={<Page title="双路旁听" path="/api/neighbor" method="POST" runLabel="跑旁听" />} />
